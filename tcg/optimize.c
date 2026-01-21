@@ -1135,6 +1135,33 @@ static bool fold_add(OptContext *ctx, TCGOp *op)
         fold_xi_to_x(ctx, op, 0)) {
         return true;
     }
+    TempOptInfo *t1, *t2;
+    t1 = arg_info(op->args[1]);
+    t2 = arg_info(op->args[2]);
+
+    uint64_t z_mask, o_mask, s_mask, t1_unknowns, t2_unknowns;
+    uint64_t sum_ones, sum_unknowns, all_carries, ones_carries, unknowns;
+    s_mask = (t1->s_mask & t2->s_mask) << 1;
+
+    // compute z_mask and o_mask following the approach of "Sound, Precise, and
+    // Fast Abstract Interpretation with Tristate Numbers" (also used in the
+    // ebpf jit in the linux kernel)
+    // https://arxiv.org/abs/2105.05398
+    // see also https://pypy.org/posts/2024/08/toy-knownbits.html
+    sum_ones = t1->o_mask + t2->o_mask;
+    t1_unknowns = t1->o_mask ^ t1->z_mask;
+    t2_unknowns = t2->o_mask ^ t2->z_mask;
+
+    sum_unknowns = t1_unknowns + t2_unknowns;
+    all_carries = sum_ones + sum_unknowns;
+    ones_carries = all_carries ^ sum_ones;
+    unknowns = t1_unknowns | t2_unknowns | ones_carries;
+    o_mask = sum_ones & ~unknowns;
+    z_mask = o_mask ^ unknowns;
+
+    if (fold_masks_zos(ctx, op, z_mask, o_mask, s_mask)) {
+        return true;
+    }
     return finish_folding(ctx, op);
 }
 
